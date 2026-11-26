@@ -1,26 +1,20 @@
 <?php
-
-require_once __DIR__ . '/config.php';
+require_once "config.php";
 require_login();
 
-$id = (int) ($_GET['id'] ?? 0);
+$id = isset($_GET["id"]) ? (int) $_GET["id"] : 0;
 if ($id <= 0) {
-    header('Location: products.php');
+    header("Location: products.php");
     exit;
 }
 
-$images = product_images($id);
+$files = get_images($id);
 
-$del = mysqli_prepare($conn, 'DELETE FROM products WHERE id = ?');
-mysqli_stmt_bind_param($del, 'i', $id);
-mysqli_stmt_execute($del);
+$stmt = mysqli_prepare($conn, "DELETE FROM products WHERE id = ?");
+mysqli_stmt_bind_param($stmt, "i", $id);
+mysqli_stmt_execute($stmt);
 
-foreach ($images as $filename) {
-    $path = upload_path($filename);
-    if ($path !== null) {
-        @unlink($path);
-    }
-}
+delete_uploaded_files($files);
 
-header('Location: products.php?deleted=1');
+header("Location: products.php?deleted=1");
 exit;

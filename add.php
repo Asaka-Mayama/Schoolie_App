@@ -1,78 +1,101 @@
 <?php
-
-require_once __DIR__ . '/config.php';
-require_once __DIR__ . '/nav.php';
+require_once "config.php";
+require_once "nav.php";
 require_login();
 
 $errors = [];
-$old = ['item_name' => '', 'description' => '', 'category' => '', 'unit' => '', 'price' => '', 'stock' => ''];
+$item_name = "";
+$description = "";
+$category = "";
+$unit = "";
+$price = "";
+$stock = "";
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    foreach (array_keys($old) as $field) {
-        $old[$field] = trim((string) ($_POST[$field] ?? ''));
+if ($_SERVER["REQUEST_METHOD"] == "POST") {
+    $item_name = trim($_POST["item_name"]);
+    $description = trim($_POST["description"]);
+    $category = $_POST["category"];
+    $unit = $_POST["unit"];
+    $price = trim($_POST["price"]);
+    $stock = trim($_POST["stock"]);
+
+    if ($item_name == "") {
+        $errors[] = "Item name is required.";
+    } elseif (mb_strlen($item_name) > 100) {
+        $errors[] = "Item name must be 100 characters or fewer.";
     }
 
-    $itemName = $old['item_name'];
-    $description = $old['description'];
-    $category = $old['category'];
-    $unit     = $old['unit'];
-    $price    = $old['price'];
-    $stock    = $old['stock'];
-
-    if ($itemName === '') {
-        $errors[] = 'Item name is required.';
-    } elseif (mb_strlen($itemName) > 100) {
-        $errors[] = 'Item name must be 100 characters or fewer.';
-    }
-
-    if ($description === '') {
-        $errors[] = 'Description is required.';
+    if ($description == "") {
+        $errors[] = "Description is required.";
     } elseif (mb_strlen($description) > 1000) {
-        $errors[] = 'Description must be 1000 characters or fewer.';
+        $errors[] = "Description must be 1000 characters or fewer.";
     }
 
-    if (!in_array($category, $CATEGORIES, true)) {
-        $errors[] = 'Please choose a valid category.';
-    } elseif (!in_array($unit, $CATEGORY_UNITS[$category] ?? [], true)) {
-        $errors[] = 'Please choose a valid unit for ' . $category . '.';
+    if (!in_array($category, $categories)) {
+        $errors[] = "Please choose a valid category.";
+    } elseif (!in_array($unit, $category_units[$category])) {
+        $errors[] = "Please choose a valid unit for " . $category . ".";
     }
 
-    if ($price === '' || !is_numeric($price) || (float) $price < 0) {
-        $errors[] = 'Enter a valid price (0 or greater).';
+    if ($price == "" || !is_numeric($price) || (float) $price < 0) {
+        $errors[] = "Enter a valid price (0 or greater).";
     }
-    if ($stock === '' || !ctype_digit($stock)) {
-        $errors[] = 'Enter a valid whole-number stock quantity (0 or greater).';
+    if ($stock == "" || !ctype_digit($stock)) {
+        $errors[] = "Enter a valid whole-number stock quantity (0 or greater).";
     }
 
-    $imageFiles = [];
-    if (!$errors) {
-        $imageFiles = collect_uploaded_images($_FILES['images'] ?? null, $errors);
-        if ($errors) {
-            discard_uploaded_images($imageFiles);
+    $image_files = [];
+    if (!$errors && isset($_FILES["images"])) {
+        $total = count($_FILES["images"]["name"]);
+        $picked = 0;
+        for ($i = 0; $i < $total; $i++) {
+            if ($_FILES["images"]["error"][$i] != 4) {
+                $picked++;
+            }
+        }
+        if ($picked > $max_images) {
+            $errors[] = "You can upload up to $max_images images per product.";
+        } else {
+            for ($i = 0; $i < $total; $i++) {
+                if ($_FILES["images"]["error"][$i] == 4) {
+                    continue;
+                }
+                $file = [
+                    "name" => $_FILES["images"]["name"][$i],
+                    "type" => $_FILES["images"]["type"][$i],
+                    "tmp_name" => $_FILES["images"]["tmp_name"][$i],
+                    "error" => $_FILES["images"]["error"][$i],
+                    "size" => $_FILES["images"]["size"][$i]
+                ];
+                $image_error = "";
+                $filename = save_image($file, $image_error);
+                if ($image_error != "") {
+                    $errors[] = $image_error;
+                } elseif ($filename != "") {
+                    $image_files[] = $filename;
+                }
+            }
         }
     }
 
-    if (!$errors) {
-        $stmt = mysqli_prepare(
-            $conn,
-            'INSERT INTO products (item_code, item_name, description, category, unit, price, stock)
-             VALUES (?, ?, ?, ?, ?, ?, ?)'
-        );
-        $priceVal  = (float) $price;
-        $stockVal  = (int) $stock;
-        $itemCode  = '';
-        mysqli_stmt_bind_param($stmt, 'sssssdi', $itemCode, $itemName, $description, $category, $unit, $priceVal, $stockVal);
+    if ($errors) {
+        delete_uploaded_files($image_files);
+    } else {
+        $stmt = mysqli_prepare($conn, "INSERT INTO products (item_code, item_name, description, category, unit, price, stock) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        $item_code = "";
+        mysqli_stmt_bind_param($stmt, "sssssdi", $item_code, $item_name, $description, $category, $unit, $price, $stock);
         mysqli_stmt_execute($stmt);
 
-        $newId = mysqli_insert_id($conn);
-        $itemCode = 'SUP-' . str_pad((string) $newId, 3, '0', STR_PAD_LEFT);
-        $upd = mysqli_prepare($conn, 'UPDATE products SET item_code = ? WHERE id = ?');
-        mysqli_stmt_bind_param($upd, 'si', $itemCode, $newId);
-        mysqli_stmt_execute($upd);
+        $new_id = mysqli_insert_id($conn);
+        $item_code = "SUP-" . str_pad($new_id, 3, "0", STR_PAD_LEFT);
 
-        insert_product_images($newId, $imageFiles);
+        $update = mysqli_prepare($conn, "UPDATE products SET item_code = ? WHERE id = ?");
+        mysqli_stmt_bind_param($update, "si", $item_code, $new_id);
+        mysqli_stmt_execute($update);
 
-        header('Location: products.php?added=1');
+        add_images($new_id, $image_files);
+
+        header("Location: products.php?added=1");
         exit;
     }
 }
@@ -82,14 +105,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Add New Product — Schoolie</title>
+    <title>Add New Product - Schoolie</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<?php render_seller_nav('add'); ?>
+<?php seller_page_start("add"); ?>
 
-<?= seller_breadcrumb([['Seller Centre', 'dashboard.php'], ['Products', 'products.php'], ['Add New Product', '']]) ?>
+<?php breadcrumb([["Seller Centre", "dashboard.php"], ["Products", "products.php"], ["Add New Product", ""]]); ?>
 
 <div class="page-head">
     <div>
@@ -97,56 +120,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </div>
 </div>
 
-<?php if ($errors): ?>
+<?php if ($errors) { ?>
     <div class="alert alert-error" role="alert">
         <strong>Please fix the following:</strong>
         <ul>
-            <?php foreach ($errors as $err): ?>
+            <?php foreach ($errors as $err) { ?>
                 <li><?= htmlspecialchars($err) ?></li>
-            <?php endforeach; ?>
+            <?php } ?>
         </ul>
     </div>
-<?php endif; ?>
+<?php } ?>
 
 <div class="form-wrap">
-    <form class="form-card" method="post" action="add.php" enctype="multipart/form-data" novalidate>
+    <form class="form-card" method="post" action="add.php" enctype="multipart/form-data">
         <div class="form-card-head">Product Information</div>
 
         <div class="form-grid">
             <div class="field">
                 <label for="item_name">Item Name <span class="req">*</span></label>
                 <input type="text" id="item_name" name="item_name" maxlength="100"
-                       value="<?= htmlspecialchars($old['item_name'], ENT_QUOTES) ?>" required>
+                       value="<?= htmlspecialchars($item_name) ?>" required>
             </div>
 
             <div class="field">
                 <label for="category">Category <span class="req">*</span></label>
                 <select id="category" name="category" required>
                     <option value="">&mdash; Select category &mdash;</option>
-                    <?php foreach ($CATEGORIES as $cat): ?>
-                        <option value="<?= htmlspecialchars($cat, ENT_QUOTES) ?>"
-                            <?= $old['category'] === $cat ? 'selected' : '' ?>>
-                            <?= htmlspecialchars($cat, ENT_QUOTES) ?>
+                    <?php foreach ($categories as $cat) { ?>
+                        <option value="<?= htmlspecialchars($cat) ?>"<?= $category == $cat ? " selected" : "" ?>>
+                            <?= htmlspecialchars($cat) ?>
                         </option>
-                    <?php endforeach; ?>
+                    <?php } ?>
                 </select>
             </div>
 
             <div class="field">
                 <label for="unit">Unit <span class="req">*</span></label>
-                <?php $units = $CATEGORY_UNITS[$old['category']] ?? []; ?>
-                <select id="unit" name="unit" required <?= $units ? '' : 'disabled' ?>>
-                    <?php if (!$units): ?>
+                <?php $unit_list = isset($category_units[$category]) ? $category_units[$category] : []; ?>
+                <select id="unit" name="unit" required<?= $unit_list ? "" : " disabled" ?>>
+                    <?php if (!$unit_list) { ?>
                         <option value="">&mdash; Select category first &mdash;</option>
-                    <?php else: ?>
+                    <?php } else { ?>
                         <option value="">&mdash; Select unit &mdash;</option>
-                        <?php foreach ($units as $u): ?>
-                            <option value="<?= htmlspecialchars($u, ENT_QUOTES) ?>"
-                                <?= $old['unit'] === $u ? 'selected' : '' ?>>
-                                <?= htmlspecialchars($u, ENT_QUOTES) ?>
+                        <?php foreach ($unit_list as $u) { ?>
+                            <option value="<?= htmlspecialchars($u) ?>"<?= $unit == $u ? " selected" : "" ?>>
+                                <?= htmlspecialchars($u) ?>
                             </option>
-                        <?php endforeach; ?>
-                    <?php endif; ?>
+                        <?php } ?>
+                    <?php } ?>
                 </select>
                 <p class="help-text">Choose a category first &mdash; the unit list depends on it.</p>
             </div>
@@ -154,18 +175,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="field">
                 <label for="price">Price (&#8369;) <span class="req">*</span></label>
                 <input type="number" id="price" name="price" min="0" step="0.01"
-                       value="<?= htmlspecialchars($old['price'], ENT_QUOTES) ?>" required>
+                       value="<?= htmlspecialchars($price) ?>" required>
             </div>
 
             <div class="field">
                 <label for="stock">Stock Quantity <span class="req">*</span></label>
                 <input type="number" id="stock" name="stock" min="0" step="1"
-                       value="<?= htmlspecialchars($old['stock'], ENT_QUOTES) ?>" required>
+                       value="<?= htmlspecialchars($stock) ?>" required>
             </div>
 
             <div class="field span-2">
                 <label for="description">Description <span class="req">*</span></label>
-                <textarea id="description" name="description" rows="4" maxlength="1000" required><?= htmlspecialchars($old['description'], ENT_QUOTES) ?></textarea>
+                <textarea id="description" name="description" rows="4" maxlength="1000" required><?= htmlspecialchars($description) ?></textarea>
             </div>
 
             <div class="field span-2">
@@ -182,10 +203,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </form>
 </div>
 
-<?php render_seller_footer(); ?>
+<?php seller_page_end(); ?>
 
 <script>
-var categoryUnits = <?= json_encode($CATEGORY_UNITS) ?>;
+var categoryUnits = <?= json_encode($category_units) ?>;
 var categorySelect = document.getElementById("category");
 var unitSelect = document.getElementById("unit");
 
@@ -194,10 +215,10 @@ function updateUnits() {
     unitSelect.innerHTML = "";
     if (units.length === 0) {
         unitSelect.disabled = true;
-        unitSelect.add(new Option("— Select category first —", ""));
+        unitSelect.add(new Option("\u2014 Select category first \u2014", ""));
     } else {
         unitSelect.disabled = false;
-        unitSelect.add(new Option("— Select unit —", ""));
+        unitSelect.add(new Option("\u2014 Select unit \u2014", ""));
         for (var i = 0; i < units.length; i++) {
             unitSelect.add(new Option(units[i], units[i]));
         }

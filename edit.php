@@ -1,123 +1,130 @@
 <?php
-
-require_once __DIR__ . '/config.php';
-require_once __DIR__ . '/nav.php';
+require_once "config.php";
+require_once "nav.php";
 require_login();
 
-$id = (int) ($_GET['id'] ?? $_POST['id'] ?? 0);
+$id = isset($_REQUEST["id"]) ? (int) $_REQUEST["id"] : 0;
 if ($id <= 0) {
-    header('Location: products.php');
+    header("Location: products.php");
     exit;
 }
 
-$stmt = mysqli_prepare(
-    $conn,
-    'SELECT id, item_code, item_name, description, category, unit, price, stock
-     FROM products WHERE id = ?'
-);
-mysqli_stmt_bind_param($stmt, 'i', $id);
+$stmt = mysqli_prepare($conn, "SELECT id, item_code, item_name, description, category, unit, price, stock FROM products WHERE id = ?");
+mysqli_stmt_bind_param($stmt, "i", $id);
 mysqli_stmt_execute($stmt);
 $product = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
 
 if (!$product) {
-    header('Location: products.php');
+    header("Location: products.php");
     exit;
 }
 
-$images = product_images($id);
+$images = get_images($id);
+$item_code = $product["item_code"];
 
-// Item code is the primary identifier of every product: it is assigned once
-// when the product is added and can never be changed or duplicated here.
-$itemCode = (string) $product['item_code'];
+$item_name = $product["item_name"];
+$description = $product["description"];
+$category = $product["category"];
+$unit = $product["unit"];
+$price = $product["price"];
+$stock = $product["stock"];
 
 $errors = [];
-$old = [
-    'item_name'   => (string) $product['item_name'],
-    'description' => (string) $product['description'],
-    'category'    => (string) $product['category'],
-    'unit'        => (string) $product['unit'],
-    'price'       => (string) $product['price'],
-    'stock'       => (string) $product['stock'],
-];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    foreach (array_keys($old) as $field) {
-        $old[$field] = trim((string) ($_POST[$field] ?? ''));
+if ($_SERVER["REQUEST_METHOD"] == "POST") {
+    $item_name = trim($_POST["item_name"]);
+    $description = trim($_POST["description"]);
+    $category = $_POST["category"];
+    $unit = $_POST["unit"];
+    $price = trim($_POST["price"]);
+    $stock = trim($_POST["stock"]);
+
+    if ($item_name == "") {
+        $errors[] = "Item name is required.";
+    } elseif (mb_strlen($item_name) > 100) {
+        $errors[] = "Item name must be 100 characters or fewer.";
     }
 
-    $itemName    = $old['item_name'];
-    $description = $old['description'];
-    $category    = $old['category'];
-    $unit        = $old['unit'];
-    $price       = $old['price'];
-    $stock       = $old['stock'];
-
-    if ($itemName === '') {
-        $errors[] = 'Item name is required.';
-    } elseif (mb_strlen($itemName) > 100) {
-        $errors[] = 'Item name must be 100 characters or fewer.';
-    }
-
-    if ($description === '') {
-        $errors[] = 'Description is required.';
+    if ($description == "") {
+        $errors[] = "Description is required.";
     } elseif (mb_strlen($description) > 1000) {
-        $errors[] = 'Description must be 1000 characters or fewer.';
+        $errors[] = "Description must be 1000 characters or fewer.";
     }
 
-    if (!in_array($category, $CATEGORIES, true)) {
-        $errors[] = 'Please choose a valid category.';
+    if (!in_array($category, $categories)) {
+        $errors[] = "Please choose a valid category.";
     }
-    if (!in_array($unit, $UNITS, true)) {
-        $errors[] = 'Please choose a valid unit.';
-    }
-
-    if ($price === '' || !is_numeric($price) || (float) $price < 0) {
-        $errors[] = 'Enter a valid price (0 or greater).';
-    }
-    if ($stock === '' || !ctype_digit($stock)) {
-        $errors[] = 'Enter a valid whole-number stock quantity (0 or greater).';
+    if (!in_array($unit, $units)) {
+        $errors[] = "Please choose a valid unit.";
     }
 
-    $removeList = [];
-    if (!$errors) {
-        foreach ((array) ($_POST['remove_images'] ?? []) as $remove) {
-            $remove = (string) $remove;
-            if (in_array($remove, $images, true) && !in_array($remove, $removeList, true)) {
-                $removeList[] = $remove;
+    if ($price == "" || !is_numeric($price) || (float) $price < 0) {
+        $errors[] = "Enter a valid price (0 or greater).";
+    }
+    if ($stock == "" || !ctype_digit($stock)) {
+        $errors[] = "Enter a valid whole-number stock quantity (0 or greater).";
+    }
+
+    $remove_list = [];
+    if (isset($_POST["remove_images"])) {
+        foreach ($_POST["remove_images"] as $remove) {
+            if (in_array($remove, $images) && !in_array($remove, $remove_list)) {
+                $remove_list[] = $remove;
             }
         }
     }
 
-    $newImages = [];
-    if (!$errors) {
-        $newImages = collect_uploaded_images($_FILES['images'] ?? null, $errors);
-        $totalAfter = count($images) - count($removeList) + count($newImages);
-        if (!$errors && $totalAfter > MAX_PRODUCT_IMAGES) {
-            $errors[] = 'You can keep up to ' . MAX_PRODUCT_IMAGES . ' images per product.';
+    $new_images = [];
+    if (!$errors && isset($_FILES["images"])) {
+        $total = count($_FILES["images"]["name"]);
+        $picked = 0;
+        for ($i = 0; $i < $total; $i++) {
+            if ($_FILES["images"]["error"][$i] != 4) {
+                $picked++;
+            }
         }
-        if ($errors) {
-            discard_uploaded_images($newImages);
+        if ($picked > $max_images) {
+            $errors[] = "You can upload up to $max_images images per product.";
+        } else {
+            for ($i = 0; $i < $total; $i++) {
+                if ($_FILES["images"]["error"][$i] == 4) {
+                    continue;
+                }
+                $file = [
+                    "name" => $_FILES["images"]["name"][$i],
+                    "type" => $_FILES["images"]["type"][$i],
+                    "tmp_name" => $_FILES["images"]["tmp_name"][$i],
+                    "error" => $_FILES["images"]["error"][$i],
+                    "size" => $_FILES["images"]["size"][$i]
+                ];
+                $image_error = "";
+                $filename = save_image($file, $image_error);
+                if ($image_error != "") {
+                    $errors[] = $image_error;
+                } elseif ($filename != "") {
+                    $new_images[] = $filename;
+                }
+            }
         }
     }
 
-    if (!$errors) {
-        $stmt = mysqli_prepare(
-            $conn,
-            'UPDATE products
-             SET item_name = ?, description = ?, category = ?, unit = ?, price = ?, stock = ?
-             WHERE id = ?'
-        );
-        $priceVal = (float) $price;
-        $stockVal = (int) $stock;
-        mysqli_stmt_bind_param($stmt, 'ssssdii', $itemName, $description, $category, $unit, $priceVal, $stockVal, $id);
+    if (count($images) - count($remove_list) + count($new_images) > $max_images) {
+        $errors[] = "You can keep up to $max_images images per product.";
+    }
+
+    if ($errors) {
+        delete_uploaded_files($new_images);
+    } else {
+        $stmt = mysqli_prepare($conn, "UPDATE products SET item_name = ?, description = ?, category = ?, unit = ?, price = ?, stock = ? WHERE id = ?");
+        mysqli_stmt_bind_param($stmt, "sssssdi", $item_name, $description, $category, $unit, $price, $stock, $id);
         mysqli_stmt_execute($stmt);
 
-        foreach ($removeList as $remove) {
-            delete_product_image($id, $remove);
+        foreach ($remove_list as $remove) {
+            remove_image($id, $remove);
         }
-        insert_product_images($id, $newImages);
+        add_images($id, $new_images);
 
-        header('Location: products.php?updated=1');
+        header("Location: products.php?updated=1");
         exit;
     }
 }
@@ -127,37 +134,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Edit <?= htmlspecialchars($itemCode) ?> — Schoolie</title>
+    <title>Edit <?= htmlspecialchars($item_code) ?> - Schoolie</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<?php render_seller_nav('products'); ?>
+<?php seller_page_start("products"); ?>
 
-<?= seller_breadcrumb([['Seller Centre', 'dashboard.php'], ['Products', 'products.php'], ['Edit: ' . $itemCode, '']]) ?>
+<?php breadcrumb([["Seller Centre", "dashboard.php"], ["Products", "products.php"], ["Edit: " . $item_code, ""]]); ?>
 
 <div class="page-head">
     <div>
         <h1>Edit Product</h1>
-        <p class="page-sub">Updating <strong><?= htmlspecialchars($itemCode) ?></strong>
-            &mdash; <?= htmlspecialchars($old['item_name']) ?></p>
+        <p class="page-sub">Updating <strong><?= htmlspecialchars($item_code) ?></strong>
+            &mdash; <?= htmlspecialchars($item_name) ?></p>
     </div>
 </div>
 
-<?php if ($errors): ?>
+<?php if ($errors) { ?>
     <div class="alert alert-error" role="alert">
         <strong>Please fix the following:</strong>
         <ul>
-            <?php foreach ($errors as $err): ?>
+            <?php foreach ($errors as $err) { ?>
                 <li><?= htmlspecialchars($err) ?></li>
-            <?php endforeach; ?>
+            <?php } ?>
         </ul>
     </div>
-<?php endif; ?>
+<?php } ?>
 
 <div class="form-wrap">
-    <form class="form-card" method="post" action="edit.php" enctype="multipart/form-data" novalidate>
-        <input type="hidden" name="id" value="<?= (int) $product['id'] ?>">
+    <form class="form-card" method="post" action="edit.php" enctype="multipart/form-data">
+        <input type="hidden" name="id" value="<?= (int) $product["id"] ?>">
         <div class="form-card-head">Product Information</div>
 
         <div class="form-grid">
@@ -165,67 +172,65 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <label for="category">Category <span class="req">*</span></label>
                 <select id="category" name="category" required>
                     <option value="">&mdash; Select category &mdash;</option>
-                    <?php foreach ($CATEGORIES as $cat): ?>
-                        <option value="<?= htmlspecialchars($cat, ENT_QUOTES) ?>"
-                            <?= $old['category'] === $cat ? 'selected' : '' ?>>
-                            <?= htmlspecialchars($cat, ENT_QUOTES) ?>
+                    <?php foreach ($categories as $cat) { ?>
+                        <option value="<?= htmlspecialchars($cat) ?>"<?= $category == $cat ? " selected" : "" ?>>
+                            <?= htmlspecialchars($cat) ?>
                         </option>
-                    <?php endforeach; ?>
+                    <?php } ?>
                 </select>
             </div>
 
             <div class="field span-2">
                 <label for="item_name">Item Name <span class="req">*</span></label>
                 <input type="text" id="item_name" name="item_name" maxlength="100"
-                       value="<?= htmlspecialchars($old['item_name'], ENT_QUOTES) ?>" required>
+                       value="<?= htmlspecialchars($item_name) ?>" required>
             </div>
 
             <div class="field">
                 <label for="unit">Unit <span class="req">*</span></label>
                 <select id="unit" name="unit" required>
                     <option value="">&mdash; Select unit &mdash;</option>
-                    <?php foreach ($UNITS as $u): ?>
-                        <option value="<?= htmlspecialchars($u, ENT_QUOTES) ?>"
-                            <?= $old['unit'] === $u ? 'selected' : '' ?>>
-                            <?= htmlspecialchars($u, ENT_QUOTES) ?>
+                    <?php foreach ($units as $u) { ?>
+                        <option value="<?= htmlspecialchars($u) ?>"<?= $unit == $u ? " selected" : "" ?>>
+                            <?= htmlspecialchars($u) ?>
                         </option>
-                    <?php endforeach; ?>
+                    <?php } ?>
                 </select>
             </div>
 
             <div class="field">
                 <label for="price">Price (&#8369;) <span class="req">*</span></label>
                 <input type="number" id="price" name="price" min="0" step="0.01"
-                       value="<?= htmlspecialchars($old['price'], ENT_QUOTES) ?>" required>
+                       value="<?= htmlspecialchars($price) ?>" required>
             </div>
 
             <div class="field">
                 <label for="stock">Stock Quantity <span class="req">*</span></label>
                 <input type="number" id="stock" name="stock" min="0" step="1"
-                       value="<?= htmlspecialchars($old['stock'], ENT_QUOTES) ?>" required>
+                       value="<?= htmlspecialchars($stock) ?>" required>
             </div>
 
             <div class="field span-2">
                 <label for="description">Description <span class="req">*</span></label>
-                <textarea id="description" name="description" rows="4" maxlength="1000" required><?= htmlspecialchars($old['description'], ENT_QUOTES) ?></textarea>
+                <textarea id="description" name="description" rows="4" maxlength="1000" required><?= htmlspecialchars($description) ?></textarea>
             </div>
 
             <div class="field span-2">
                 <label>Product Images</label>
-                <?php if ($images): ?>
+                <?php if ($images) { ?>
                     <div class="edit-images">
-                        <?php foreach ($images as $img): ?>
+                        <?php foreach ($images as $img) { ?>
                             <label class="edit-image-item">
-                                <img src="<?= PRODUCT_IMG_URL ?>/<?= rawurlencode(basename($img)) ?>" alt="">
+                                <img src="<?= image_url($img) ?>" alt="">
                                 <span class="edit-image-remove">
-                                    <input type="checkbox" name="remove_images[]" value="<?= htmlspecialchars($img, ENT_QUOTES) ?>"> Remove
+                                    <input type="checkbox" name="remove_images[]" value="<?= htmlspecialchars($img) ?>"> Remove
                                 </span>
                             </label>
-                        <?php endforeach; ?>
+                        <?php } ?>
                     </div>
-                <?php else: ?>
+                <?php } else { ?>
                     <p class="help-text">No images yet.</p>
-                <?php endif; ?>
+                <?php } ?>
                 <input type="file" id="images" name="images[]" accept="image/*" multiple>
                 <p class="help-text">Tick Remove to delete an image. You can keep up to 4 images per product.</p>
             </div>
@@ -238,7 +243,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </form>
 </div>
 
-<?php render_seller_footer(); ?>
+<?php seller_page_end(); ?>
 
 <script>
 document.getElementById("images").addEventListener("change", function () {
